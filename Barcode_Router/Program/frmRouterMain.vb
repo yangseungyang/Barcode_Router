@@ -26,6 +26,8 @@
 '                    연동 가이드 / 설명서 버튼(아래 버튼 줄)을 보인다. [대기 해제] 는 항상 보임. 명단 = tblManager (사번만, 비밀번호 없음)
 '                    로그아웃 : [로그아웃] 버튼 / 프로그램 재시작 / tblConfig LoginTimeoutMin 분 동안 조작 없음 (비우거나 0 = 안 함)
 '                    자동 로그아웃은 기존 1초 타이머(Timer_Wait)에서 시각만 비교한다 (새 타이머 / 스레드 없음)
+'             바코드 칸 한글 (2026-12-02 지시) : 칸의 입력기를 끄고(ImeMode.Disable), 그래도 한글이 들어오면 Enter 때 영어 대문자로 바꿔 처리 (clsBarcodeText)
+'             분기 대상 카드 클릭 (2026-11-18 지시) : 그 검사 프로그램 창을 맨 앞으로. 꺼져 있으면 안내만, 로그인 필요 없음
 '             설정 / 로그 : 저장소 프로젝트 폴더의 Files\RouterSetting.mdb, System_Log\ (clsRouterPath, 공통 규약 7항)
 '                    exe 를 바탕화면 등으로 복사해도 C:\Barcode_Router\Barcode_Router\ 를 읽는다. EtherComN.dll 은 exe 에 내장
 'Issue      : 2026/10/26  Rev 0.00    YSH       New Release
@@ -65,6 +67,7 @@ Public Class frmRouterMain
         Me.Text = "Barcode Router  Ver : " & Version
         Label_Ver.Text = "Ver " & Version
         Label_Ver.Left = Label_Title.Right + 6
+        TextBox_BarCode.ImeMode = ImeMode.Disable      '바코드 칸은 한글 입력기를 끈다 (2026-12-02 지시). 그래도 한글이 들어오면 Enter 때 clsBarcodeText 로 바꾼다
         clsUiTheme.StyleButton(Button_Rule, clsUiTheme.ButtonKind.Accent)
         clsUiTheme.StyleButton(Button_Com, clsUiTheme.ButtonKind.Accent)
         clsUiTheme.StyleButton(Button_Display, clsUiTheme.ButtonKind.Accent)
@@ -176,6 +179,11 @@ Public Class frmRouterMain
         If e.KeyCode <> Keys.Return Then Exit Sub
         e.SuppressKeyPress = True
         Dim code As String = TextBox_BarCode.Text.Trim
+        If clsBarcodeText.HasHangul(code) Then         '입력기가 한글 상태면 영어 대문자로 바꾼다 (2026-12-02 지시, clsBarcodeText)
+            Dim conv As String = clsBarcodeText.HangulToUpper(code)
+            WriteLog(clsLang.L("Barcode 한글 → 영문 : ", "Barcode ハングル → 英字 : ") & code & " → " & conv)
+            code = conv
+        End If
         If code <> "" Then Call HandleBarcode(code)
     End Sub
 
@@ -755,12 +763,13 @@ Public Class frmRouterMain
             If mPending.ContainsKey(d.DestID) Then detail &= "  ·  " & Format(mPending(d.DestID), "HH:mm:ss") & clsLang.L(" 전송", " 送信")
             If mLastEnd.ContainsKey(d.DestID) Then detail &= clsLang.L("  ·  마지막 END ", "  ·  最終END ") & Format(mLastEnd(d.DestID), "HH:mm:ss")
 
-            FlowLayoutPanel_Dest.Controls.Add(MakeDestCard(d.DestName, state, detail, kind))
+            FlowLayoutPanel_Dest.Controls.Add(MakeDestCard(d.DestID, d.DestName, state, detail, kind))
         Next
         FlowLayoutPanel_Dest.ResumeLayout()
     End Sub
 
-    Private Function MakeDestCard(ByVal name As String, ByVal state As String, ByVal detail As String, ByVal kind As clsUiTheme.StatusKind) As Panel
+    Private Function MakeDestCard(ByVal destID As Integer, ByVal name As String, ByVal state As String, ByVal detail As String, ByVal kind As clsUiTheme.StatusKind) As Panel
+        '카드를 누르면 그 분기 대상 프로그램 창을 맨 앞으로 (2026-11-18 지시, 로그인 필요 없음 - 설정을 바꾸지 않으므로)
         Dim c As clsUiTheme.StatusColor = clsUiTheme.GetStatusColor(kind)
 
         Dim card As New Panel With {.Size = New Size(428, 60), .Margin = New Padding(0, 0, 12, 10), .BackColor = Color.White}
@@ -782,8 +791,31 @@ Public Class frmRouterMain
         card.Controls.Add(lblState)
         card.Controls.Add(lblName)
         card.Controls.Add(bar)
+        For Each ctl As Control In New Control() {card, bar, lblName, lblState, lblDetail}     '카드 어디를 눌러도 같음
+            ctl.Cursor = Cursors.Hand
+            AddHandler ctl.Click, Sub() DestCard_Click(destID)
+        Next
         Return card
     End Function
+
+    Private Sub DestCard_Click(ByVal destID As Integer)
+        '==========================================================================================
+        'Function : 분기 대상 카드 클릭 → 그 검사 프로그램 창을 맨 앞으로 (최소화면 원래 크기로)
+        '           꺼져 있으면 상태 패널에 안내만. 바코드 전송 / END 대기에는 영향 없음
+        '==========================================================================================
+        Dim d As clsDestination = mSetting.FindDestination(destID)
+        If d Is Nothing Then Exit Sub
+        If d.ProcessName.Trim = "" OrElse Not clsWindowControl.IsProcessRunning(d.ProcessName) Then
+            WriteLog(clsLang.L("Window skip (카드, 프로그램 꺼짐) : ", "Window skip (カード, プログラム停止) : ") & d.DisplayName)
+            If mPending.Count = 0 Then Call SetStatus(clsUiTheme.StatusKind.Error, clsLang.L("프로그램이 실행되어 있지 않습니다 : ", "プログラムが起動していません : ") & d.DestName, clsLang.L("오류", "エラー"), If(d.ProcessName.Trim = "", clsLang.L("COM 설정에 프로세스명이 없습니다", "COM設定にプロセス名がありません"), d.ProcessName & clsLang.L(" 을(를) 실행해 주세요", " を起動してください")))
+            Exit Sub
+        End If
+        If clsWindowControl.BringProcessToFront(d.ProcessName) Then
+            WriteLog(clsLang.L("Window Front (카드) : ", "Window Front (カード) : ") & d.DisplayName)
+        Else
+            WriteLog(clsLang.L("Window NG : 프로세스 창을 찾지 못함 ", "Window NG : プロセスのウィンドウが見つからない ") & d.ProcessName)
+        End If
+    End Sub
 
     Private Sub WriteLog(ByVal msg As String)
         clsRouterLog.Write(mAppPath, msg)

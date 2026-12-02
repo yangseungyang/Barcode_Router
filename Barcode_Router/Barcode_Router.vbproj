@@ -84,6 +84,7 @@
     <Compile Include="Program\Class\clsRouterPath.vb" />
     <Compile Include="Program\Class\clsRouterSetting.vb" />
     <Compile Include="Program\Class\clsComChoices.vb" />
+    <Compile Include="Program\Class\clsBarcodeText.vb" />
     <Compile Include="Program\Class\clsLang.vb" />
     <Compile Include="Program\Class\clsRouteData.vb" />
     <Compile Include="Program\Class\clsRouteJudge.vb" />
